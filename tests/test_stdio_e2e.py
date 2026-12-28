@@ -147,7 +147,7 @@ class StdioEndToEndTests(StubTestCase):
         # 2: ping
         self.assertEqual(messages[1]["result"], {})
         # 3: tools/list
-        self.assertEqual(len(messages[2]["result"]["tools"]), 8)
+        self.assertEqual(len(messages[2]["result"]["tools"]), 13)
         # 4: list_repositories
         ok = messages[3]["result"]
         self.assertNotIn("isError", ok)
@@ -201,7 +201,7 @@ class StdioEndToEndTests(StubTestCase):
         messages = self.parse_stdout(stdout)
         self.assertEqual([m["id"] for m in messages], [1, 2, 3, 4])
         self.assertEqual(messages[0]["result"]["protocolVersion"], "2024-11-05")
-        self.assertEqual(len(messages[1]["result"]["tools"]), 8)
+        self.assertEqual(len(messages[1]["result"]["tools"]), 13)
         failed = messages[2]["result"]
         self.assertIs(failed.get("isError"), True)
         self.assertIn("SYDIA_SERVER_URL", failed["content"][0]["text"])

@@ -15,6 +15,7 @@ from sydia_server_mcp.config import Config
 from sydia_server_mcp.errors import ResponseError
 from sydia_server_mcp.httpclient import USER_AGENT, SydiaClient
 from sydia_server_mcp.protocol import INVALID_PARAMS
+from sydia_server_mcp.tools import MAX_PUSH_DATA_BYTES
 
 REPO_INFO = {
     "name": "stable",
@@ -42,6 +43,38 @@ PACKAGE = {
 }
 
 HEALTH = {"status": "ok", "name": "sydia-server", "version": "0.4.0"}
+
+PRODUCT = {
+    "repo": "stable",
+    "name": "com.example.tweak",
+    "price_cents": 299,
+    "currency": "USD",
+    "created_at": "2026-12-29T00:00:00Z",
+}
+
+ORDER = {
+    "id": "ord_0123456789abcdef",
+    "account_id": "acc_0123456789abcdef",
+    "repo": "stable",
+    "product": "com.example.tweak",
+    "amount_cents": 299,
+    "currency": "USD",
+    "status": "paid",
+    "created_at": "2026-12-29T00:00:00Z",
+    "paid_at": "2026-12-29T00:01:00Z",
+    "provider_txn_id": "txn_123",
+    "simulated": False,
+}
+
+PUSH_MESSAGE = {
+    "seq": 1,
+    "repo": "stable",
+    "topic": None,
+    "title": "Hello",
+    "body": "World",
+    "data": None,
+    "created_at": "2026-12-29T00:00:00Z",
+}
 
 
 def sample_deb(tag: bytes = b"one") -> bytes:
@@ -256,6 +289,349 @@ class MutatingToolTests(BaseToolTestCase):
         self.assertEqual(request.path, "/api/v1/repos/stable/rebuild")
         self.assertEqual(request.headers.get("content-length"), "0")
         self.assertCommonHeaders(request)
+
+
+class StoreToolTests(BaseToolTestCase):
+    def test_list_store_products(self) -> None:
+        payload = {"repo": "stable", "products": [PRODUCT]}
+        self.stub.script(200, json_body=payload)
+        server = self.make_server()
+        result = self.call_tool_result(server, "list_store_products", {"repo": "stable"})
+        self.assertToolSuccess(result, payload)
+        request = self.stub.next_request()
+        self.assertEqual(request.method, "GET")
+        self.assertEqual(request.path, "/api/v1/repos/stable/store/products")
+        self.assertEqual(request.body, b"")
+        self.assertCommonHeaders(request)
+
+    def test_list_store_products_encodes_repo(self) -> None:
+        payload = {"repo": "beta+plus.v1", "products": []}
+        self.stub.script(200, json_body=payload)
+        server = self.make_server()
+        result = self.call_tool_result(server, "list_store_products", {"repo": "beta+plus.v1"})
+        self.assertToolSuccess(result, payload)
+        request = self.stub.next_request()
+        self.assertEqual(request.method, "GET")
+        self.assertEqual(request.path, "/api/v1/repos/beta%2Bplus.v1/store/products")
+        self.assertCommonHeaders(request)
+
+    def test_set_product_price(self) -> None:
+        payload = {"product": PRODUCT, "indexes": ["Packages", "Packages.gz", "Release"]}
+        self.stub.script(200, json_body=payload)
+        server = self.make_server()
+        result = self.call_tool_result(
+            server,
+            "set_product_price",
+            {"repo": "stable", "name": "com.example+tweak", "price_cents": 299},
+        )
+        self.assertToolSuccess(result, payload)
+        request = self.stub.next_request()
+        self.assertEqual(request.method, "PUT")
+        self.assertEqual(
+            request.path,
+            "/api/v1/repos/stable/store/products/com.example%2Btweak",
+        )
+        self.assertEqual(request.body, b'{"price_cents":299}')
+        self.assertEqual(request.headers.get("content-type"), "application/json")
+        self.assertEqual(request.headers.get("content-length"), str(len(request.body)))
+        self.assertCommonHeaders(request)
+
+    def test_set_product_price_accepts_range_endpoints(self) -> None:
+        for price in (1, 100_000_000):
+            with self.subTest(price=price):
+                payload = {"product": {**PRODUCT, "price_cents": price}, "indexes": []}
+                self.stub.script(200, json_body=payload)
+                server = self.make_server()
+                result = self.call_tool_result(
+                    server,
+                    "set_product_price",
+                    {"repo": "stable", "name": "com.example.tweak", "price_cents": price},
+                )
+                self.assertToolSuccess(result, payload)
+                request = self.stub.next_request()
+                self.assertEqual(request.method, "PUT")
+                self.assertEqual(request.body, json.dumps({"price_cents": price}, separators=(",", ":")).encode())
+                self.assertCommonHeaders(request)
+
+    def test_remove_product_price(self) -> None:
+        payload = {"deleted": True, "indexes": ["Packages", "Packages.gz", "Release"]}
+        self.stub.script(200, json_body=payload)
+        server = self.make_server()
+        result = self.call_tool_result(
+            server,
+            "remove_product_price",
+            {"repo": "stable", "name": "com.example+tweak"},
+        )
+        self.assertToolSuccess(result, payload)
+        request = self.stub.next_request()
+        self.assertEqual(request.method, "DELETE")
+        self.assertEqual(
+            request.path,
+            "/api/v1/repos/stable/store/products/com.example%2Btweak",
+        )
+        self.assertEqual(request.body, b"")
+        self.assertCommonHeaders(request)
+
+    def test_list_store_orders(self) -> None:
+        payload = {"repo": "stable", "orders": [ORDER]}
+        self.stub.script(200, json_body=payload)
+        server = self.make_server()
+        result = self.call_tool_result(server, "list_store_orders", {"repo": "stable"})
+        self.assertToolSuccess(result, payload)
+        request = self.stub.next_request()
+        self.assertEqual(request.method, "GET")
+        self.assertEqual(request.path, "/api/v1/repos/stable/store/orders")
+        self.assertEqual(request.body, b"")
+        self.assertCommonHeaders(request)
+
+    def test_store_validation_errors_are_protocol_errors_without_requests(self) -> None:
+        server = self.make_server()
+        cases = [
+            ("set_product_price", {"repo": "stable", "name": "com.example.tweak", "price_cents": 0}),
+            (
+                "set_product_price",
+                {"repo": "stable", "name": "com.example.tweak", "price_cents": 100_000_001},
+            ),
+            ("set_product_price", {"repo": "stable", "name": "com.example.tweak", "price_cents": True}),
+            ("set_product_price", {"repo": "stable", "name": "com.example.tweak", "price_cents": 1.5}),
+            ("set_product_price", {"repo": "stable", "name": "com.example.tweak", "price_cents": "100"}),
+            ("set_product_price", {"repo": "stable", "name": "bad/name", "price_cents": 100}),
+            ("remove_product_price", {"repo": "stable", "name": ".."}),
+            ("list_store_products", {"repo": "a/b"}),
+            ("list_store_orders", {"repo": ".."}),
+        ]
+        for name, arguments in cases:
+            with self.subTest(tool=name, arguments=arguments):
+                response = self.call_tool(server, name, arguments)
+                self.assertEqual(response.get("error", {}).get("code"), INVALID_PARAMS, response)
+                self.assertTrue(response["error"]["message"].startswith("Invalid params:"))
+        self.assertEqual(self.stub.requests, [])
+
+    def test_store_api_errors_are_mapped(self) -> None:
+        cases = [
+            (
+                "list_store_products",
+                {"repo": "stable"},
+                404,
+                "not_found",
+                "repository 'stable' not found",
+            ),
+            (
+                "set_product_price",
+                {"repo": "stable", "name": "com.example.tweak", "price_cents": 100},
+                400,
+                "invalid_request",
+                "price_cents out of range",
+            ),
+            (
+                "remove_product_price",
+                {"repo": "stable", "name": "com.example.tweak"},
+                404,
+                "not_found",
+                "product not found",
+            ),
+            ("list_store_orders", {"repo": "stable"}, 400, "commerce_disabled", "commerce is disabled"),
+        ]
+        for name, arguments, status, code, message in cases:
+            with self.subTest(tool=name, status=status):
+                self.stub.script_error(status, code, message)
+                server = self.make_server()
+                result = self.call_tool_result(server, name, arguments)
+                text = self.assertToolError(result, f"sydia-server error ({status} {code}): {message}")
+                self.assertNotIn(TOKEN, text)
+
+
+class PushNotificationTests(BaseToolTestCase):
+    def test_send_push_notification_minimal_omits_optional_keys(self) -> None:
+        payload = {"message": PUSH_MESSAGE}
+        self.stub.script(201, json_body=payload)
+        server = self.make_server()
+        result = self.call_tool_result(
+            server,
+            "send_push_notification",
+            {"repo": "stable", "title": "Hello", "body": "World"},
+        )
+        self.assertToolSuccess(result, payload)
+        request = self.stub.next_request()
+        self.assertEqual(request.method, "POST")
+        self.assertEqual(request.path, "/api/v1/repos/stable/push/notifications")
+        self.assertEqual(request.body, b'{"title":"Hello","body":"World"}')
+        self.assertNotIn("topic", json.loads(request.body))
+        self.assertNotIn("data", json.loads(request.body))
+        self.assertEqual(request.headers.get("content-type"), "application/json")
+        self.assertEqual(request.headers.get("content-length"), str(len(request.body)))
+        self.assertCommonHeaders(request)
+
+    def test_send_push_notification_with_topic_and_data(self) -> None:
+        message = {
+            **PUSH_MESSAGE,
+            "seq": 2,
+            "topic": "dev.sydia.welcome",
+            "title": "Update",
+            "body": "Version 1.0.1 is out",
+            "data": {"version": "1.0.1", "build": 42},
+        }
+        payload = {"message": message}
+        self.stub.script(201, json_body=payload)
+        server = self.make_server()
+        result = self.call_tool_result(
+            server,
+            "send_push_notification",
+            {
+                "repo": "stable",
+                "title": "Update",
+                "body": "Version 1.0.1 is out",
+                "topic": "dev.sydia.welcome",
+                "data": {"version": "1.0.1", "build": 42},
+            },
+        )
+        self.assertToolSuccess(result, payload)
+        request = self.stub.next_request()
+        self.assertEqual(request.method, "POST")
+        self.assertEqual(request.path, "/api/v1/repos/stable/push/notifications")
+        self.assertEqual(
+            json.loads(request.body),
+            {
+                "topic": "dev.sydia.welcome",
+                "title": "Update",
+                "body": "Version 1.0.1 is out",
+                "data": {"version": "1.0.1", "build": 42},
+            },
+        )
+        self.assertEqual(
+            list(json.loads(request.body)),
+            ["topic", "title", "body", "data"],
+        )
+        self.assertEqual(request.headers.get("content-type"), "application/json")
+        self.assertCommonHeaders(request)
+
+    def test_send_push_notification_includes_empty_data_and_star_topic(self) -> None:
+        payload = {"message": {**PUSH_MESSAGE, "topic": None, "data": {}}}
+        self.stub.script(201, json_body=payload)
+        server = self.make_server()
+        result = self.call_tool_result(
+            server,
+            "send_push_notification",
+            {"repo": "stable", "title": "Hello", "body": "World", "topic": "*", "data": {}},
+        )
+        self.assertToolSuccess(result, payload)
+        request = self.stub.next_request()
+        self.assertEqual(
+            json.loads(request.body),
+            {"topic": "*", "title": "Hello", "body": "World", "data": {}},
+        )
+
+    def test_send_push_notification_encodes_repo_segment(self) -> None:
+        payload = {"message": PUSH_MESSAGE}
+        server = self.make_server()
+        response = self.call_tool(
+            server,
+            "send_push_notification",
+            {"repo": "my repo/café", "title": "Hello", "body": "World"},
+        )
+        # A slash in the repo is rejected before any request; test encoding with a safe segment.
+        self.assertEqual(response.get("error", {}).get("code"), INVALID_PARAMS, response)
+        self.assertEqual(self.stub.requests, [])
+        self.stub.script(201, json_body=payload)
+        result = self.call_tool_result(
+            server,
+            "send_push_notification",
+            {"repo": "my repo café", "title": "Hello", "body": "World"},
+        )
+        self.assertToolSuccess(result, payload)
+        request = self.stub.next_request()
+        self.assertEqual(
+            request.path,
+            "/api/v1/repos/my%20repo%20caf%C3%A9/push/notifications",
+        )
+        self.assertCommonHeaders(request)
+
+    def test_send_push_notification_accepts_max_text_and_data(self) -> None:
+        for title, body, data in (
+            ("t" * 120, "b" * 1000, None),
+            ("t", "b", {"k": "a" * (MAX_PUSH_DATA_BYTES - len('{"k":""}'))}),
+        ):
+            with self.subTest(title_len=len(title), body_len=len(body)):
+                payload = {"message": PUSH_MESSAGE}
+                self.stub.script(201, json_body=payload)
+                server = self.make_server()
+                arguments = {"repo": "stable", "title": title, "body": body}
+                if data is not None:
+                    arguments["data"] = data
+                result = self.call_tool_result(server, "send_push_notification", arguments)
+                self.assertToolSuccess(result, payload)
+                request = self.stub.next_request()
+                sent = json.loads(request.body)
+                self.assertEqual(sent["title"], title)
+                self.assertEqual(sent["body"], body)
+                if data is None:
+                    self.assertNotIn("data", sent)
+                else:
+                    self.assertEqual(sent["data"], data)
+                self.assertCommonHeaders(request)
+
+    def test_send_push_notification_validation_errors_send_no_request(self) -> None:
+        server = self.make_server()
+        oversized_data = {"k": "a" * (MAX_PUSH_DATA_BYTES - len('{"k":""}') + 1)}
+        cases = [
+            {"repo": "stable", "title": "", "body": "b"},
+            {"repo": "stable", "title": "t", "body": ""},
+            {"repo": "stable", "title": "t" * 121, "body": "b"},
+            {"repo": "stable", "title": "t", "body": "b" * 1001},
+            {"repo": "stable", "title": "t\x00", "body": "b"},
+            {"repo": "stable", "title": "t", "body": "b\x07"},
+            {"repo": "stable", "title": "t", "body": "b", "topic": ""},
+            {"repo": "stable", "title": "t", "body": "b", "topic": "bad topic"},
+            {"repo": "stable", "title": "t", "body": "b", "topic": "dev.*"},
+            {"repo": "stable", "title": "t", "body": "b", "topic": "a" * 129},
+            {"repo": "stable", "title": "t", "body": "b", "topic": "topic\n"},
+            {"repo": "stable", "title": "t", "body": "b", "data": []},
+            {"repo": "stable", "title": "t", "body": "b", "data": "x"},
+            {"repo": "stable", "title": "t", "body": "b", "data": None},
+            {"repo": "stable", "title": "t", "body": "b", "data": oversized_data},
+            {"repo": "stable", "title": 5, "body": "b"},
+            {"repo": "stable", "title": "t", "body": "b", "extra": True},
+            {"repo": "bad/repo", "title": "t", "body": "b"},
+        ]
+        for arguments in cases:
+            with self.subTest(arguments=arguments):
+                response = self.call_tool(server, "send_push_notification", arguments)
+                self.assertEqual(response.get("error", {}).get("code"), INVALID_PARAMS, response)
+                self.assertTrue(response["error"]["message"].startswith("Invalid params:"))
+        self.assertEqual(self.stub.requests, [])
+
+    def test_send_push_notification_api_errors_are_mapped(self) -> None:
+        cases = [
+            (400, "invalid_request", "invalid notification title"),
+            (401, "unauthorized", "Missing or invalid credentials"),
+            (404, "commerce_disabled", "Commerce is not enabled on this server"),
+            (404, "not_found", "repository 'stable' not found"),
+        ]
+        for status, code, message in cases:
+            with self.subTest(status=status, code=code):
+                self.stub.script_error(status, code, message)
+                server = self.make_server()
+                result = self.call_tool_result(
+                    server,
+                    "send_push_notification",
+                    {"repo": "stable", "title": "Hello", "body": "World"},
+                )
+                text = self.assertToolError(
+                    result,
+                    f"sydia-server error ({status} {code}): {message}",
+                )
+                self.assertNotIn(TOKEN, text)
+
+    def test_send_push_notification_redacts_echoed_token(self) -> None:
+        self.stub.script_error(400, "invalid_request", f"token {TOKEN} rejected")
+        server = self.make_server()
+        result = self.call_tool_result(
+            server,
+            "send_push_notification",
+            {"repo": "stable", "title": "Hello", "body": "World"},
+        )
+        text = self.assertToolError(result, "sydia-server error (400 invalid_request)", "[REDACTED]")
+        self.assertNotIn(TOKEN, text)
 
 
 class PublishPackageTests(BaseToolTestCase):
@@ -478,6 +854,11 @@ class PublishPackageTests(BaseToolTestCase):
             ("list_repositories", {}),
             ("rebuild_repository", {"repo": "stable"}),
             ("publish_package", {"repo": "stable", "path": self.deb_path}),
+            ("list_store_products", {"repo": "stable"}),
+            ("set_product_price", {"repo": "stable", "name": "com.example.tweak", "price_cents": 100}),
+            ("remove_product_price", {"repo": "stable", "name": "com.example.tweak"}),
+            ("list_store_orders", {"repo": "stable"}),
+            ("send_push_notification", {"repo": "stable", "title": "Hello", "body": "World"}),
         ):
             with self.subTest(tool=name):
                 result = self.call_tool_result(server, name, arguments)
@@ -496,6 +877,11 @@ class PublishPackageTests(BaseToolTestCase):
             ("publish_package", {"repo": "stable", "path": self.deb_path}),
             ("delete_package", {"repo": "stable", "name": "n", "version": "1", "architecture": "all"}),
             ("rebuild_repository", {"repo": "stable"}),
+            ("list_store_products", {"repo": "stable"}),
+            ("set_product_price", {"repo": "stable", "name": "com.example.tweak", "price_cents": 100}),
+            ("remove_product_price", {"repo": "stable", "name": "com.example.tweak"}),
+            ("list_store_orders", {"repo": "stable"}),
+            ("send_push_notification", {"repo": "stable", "title": "Hello", "body": "World"}),
         ]
         for name, arguments in cases:
             with self.subTest(tool=name):

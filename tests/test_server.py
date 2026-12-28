@@ -28,6 +28,11 @@ EXPECTED_TOOLS = [
     "publish_package",
     "delete_package",
     "rebuild_repository",
+    "list_store_products",
+    "set_product_price",
+    "remove_product_price",
+    "list_store_orders",
+    "send_push_notification",
 ]
 
 
@@ -102,7 +107,7 @@ class HandshakeTests(StubTestCase):
         response = self.request(server, "ping", request_id=42)
         self.assertEqual(response, {"jsonrpc": "2.0", "id": 42, "result": {}})
 
-    def test_tools_list_lists_all_eight_tools(self) -> None:
+    def test_tools_list_lists_all_thirteen_tools(self) -> None:
         server = self.make_server()
         response = self.request(server, "tools/list")
         tools = response["result"]["tools"]
@@ -121,7 +126,7 @@ class HandshakeTests(StubTestCase):
         server = self.make_server()
         # No initialize / notifications/initialized beforehand.
         self.assertEqual(self.request(server, "ping")["result"], {})
-        self.assertEqual(len(self.request(server, "tools/list")["result"]["tools"]), 8)
+        self.assertEqual(len(self.request(server, "tools/list")["result"]["tools"]), 13)
 
     def test_unknown_method_returns_method_not_found(self) -> None:
         server = self.make_server()
@@ -307,6 +312,16 @@ class ToolsCallProtocolTests(StubTestCase):
             ("publish_package", {"repo": "stable", "path": "bad\x00path"}),
             ("delete_package", {"repo": "stable", "name": "a\\b", "version": "1", "architecture": "all"}),
             ("rebuild_repository", {"repo": ""}),
+            ("list_store_products", {"repo": "a/b"}),
+            ("set_product_price", {"repo": "stable", "name": "n", "price_cents": 0}),
+            ("set_product_price", {"repo": "stable", "name": "n", "price_cents": True}),
+            ("remove_product_price", {"repo": "stable", "name": ".."}),
+            ("list_store_orders", {"repo": "stable", "extra": 1}),
+            ("send_push_notification", {"repo": "stable", "title": "", "body": "b"}),
+            ("send_push_notification", {"repo": "stable", "title": "t", "body": "b" * 1001}),
+            ("send_push_notification", {"repo": "stable", "title": "t", "body": "b", "topic": "bad topic"}),
+            ("send_push_notification", {"repo": "stable", "title": "t", "body": "b", "data": []}),
+            ("send_push_notification", {"repo": "stable", "title": "t", "body": "b", "data": {"k": "a" * 4096}}),
             ("get_server_health", {"unexpected": True}),
         ]
         for tool_name, arguments in cases:
@@ -352,6 +367,11 @@ class ToolsCallProtocolTests(StubTestCase):
             ("publish_package", {"repo": "stable", "path": "/tmp/x.deb"}),
             ("delete_package", {"repo": "stable", "name": "n", "version": "1", "architecture": "all"}),
             ("rebuild_repository", {"repo": "stable"}),
+            ("list_store_products", {"repo": "stable"}),
+            ("set_product_price", {"repo": "stable", "name": "com.example.tweak", "price_cents": 100}),
+            ("remove_product_price", {"repo": "stable", "name": "com.example.tweak"}),
+            ("list_store_orders", {"repo": "stable"}),
+            ("send_push_notification", {"repo": "stable", "title": "Hello", "body": "World"}),
         ):
             with self.subTest(tool=tool_name):
                 result = self.call_tool_result(server, tool_name, arguments)

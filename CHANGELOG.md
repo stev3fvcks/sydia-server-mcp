@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-29
+
+### Added
+
+- Five tools for the sydia-server 0.4 store and push admin API:
+  - `list_store_products` (`GET /api/v1/repos/{repo}/store/products`)
+  - `set_product_price` (`PUT /api/v1/repos/{repo}/store/products/{name}` with `{"price_cents": 1..100000000}`)
+  - `remove_product_price` (`DELETE /api/v1/repos/{repo}/store/products/{name}`)
+  - `list_store_orders` (`GET /api/v1/repos/{repo}/store/orders`)
+  - `send_push_notification` (`POST /api/v1/repos/{repo}/push/notifications` with optional `topic` and `data`)
+- `SydiaClient` methods for the five admin endpoints, sending compact JSON bodies with `Content-Type: application/json` and omitting absent optional push keys (`topic`/`data`).
+- Argument validation for integer `minimum`/`maximum`, push topic grammar, push text length/control restrictions and serialized JSON object size limits (`data` ≤ 4096 bytes); invalid arguments remain protocol-level `-32602` errors and never trigger an HTTP request.
+- Unit tests covering store product/order wire format, price bounds, push optional-key omission, topic/text/data validation, protocol errors, server error mapping and token redaction.
+
+### Changed
+
+- Version bumped to 0.2.0; `tools/list` now advertises thirteen tools.
+- Documentation (`README.md`, `docs/TOOLS.md`) updated with the new tools, constraints and JSON request body details.
+
 ## [0.1.0] - 2026-12-29
 
 First public release.
@@ -32,5 +51,6 @@ First public release.
 - Documentation: `README.md` (overview, architecture, install, configuration, opencode and Claude Desktop snippets, security notes), `docs/TOOLS.md`, `SECURITY.md`, `CONTRIBUTING.md`, this changelog, `.editorconfig` and a GitHub Actions CI workflow (Python 3.11, 3.12, 3.13).
 - Licensed under GPL-3.0-or-later.
 
-[Unreleased]: https://github.com/stev3fvcks/sydia-server-mcp/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/stev3fvcks/sydia-server-mcp/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/stev3fvcks/sydia-server-mcp/releases/tag/v0.2.0
 [0.1.0]: https://github.com/stev3fvcks/sydia-server-mcp/releases/tag/v0.1.0

@@ -59,12 +59,13 @@ You can expect an acknowledgement within a few days. Please give the maintainer 
 | HTTP response body | 16 MiB | `httpclient.SydiaClient` — read with a hard cap; oversize bodies are an error |
 | Uploaded `.deb` | `SYDIA_MCP_MAX_UPLOAD_BYTES`, default 128 MiB | `tools._read_package_bytes` |
 | Request timeout | `SYDIA_MCP_TIMEOUT`, default 60 s; uploads `max(300, timeout)` | `httpclient.SydiaClient` |
-| Argument string lengths | segments 256, query 512, path 4096 characters | JSON Schema in `tools.py` |
+| Argument string lengths | segments 256, query 512, path 4096, push title 120, push body 1000, topic 128 characters | JSON Schema in `tools.py` |
+| Push notification `data` | 4096 bytes serialized compact UTF-8 JSON | `validation.validate_arguments` |
 | Error message length | ~500 characters, single line | `errors.sanitize_text` |
 
 ### Input validation and injection
 
-* Tool arguments are checked against each tool's JSON Schema by a hand-written validator (types, required fields, `additionalProperties: false`, length limits, anchored patterns) plus semantic segment rules (no `.`/`..`, not blank, no surrounding whitespace).
+* Tool arguments are checked against each tool's JSON Schema by a hand-written validator (types, required fields, `additionalProperties: false`, length limits, anchored patterns, integer bounds) plus semantic segment rules (no `.`/`..`, not blank, no surrounding whitespace) and JSON object size limits for push `data`.
 * Rejected arguments produce a JSON-RPC `-32602` error before any file or network access.
 * URL path segments are built with `urllib.parse.quote(segment, safe="")`; query values with `urllib.parse.urlencode`. No value is ever interpolated into a URL, header, or shell unquoted. The server does not invoke a shell or any subprocess.
 * JSON is parsed strictly: `NaN`, `Infinity`, `-Infinity`, out-of-range floats and invalid UTF-8 are rejected.

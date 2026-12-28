@@ -4,12 +4,12 @@
 
 `sydia-server-mcp` is the [Model Context Protocol](https://modelcontextprotocol.io) (MCP) stdio server for the **Sydia** umbrella project. Sydia aims to make APT repository hosting for Cydia-style iOS packages simple, scriptable and agent-friendly: [sydia-server](https://github.com/stev3fvcks/sydia-server) is the Rust repository server, and this package is the bridge that lets AI agents talk to it from any MCP client. See the umbrella repository at [stev3fvcks/Sydia](https://github.com/stev3fvcks/Sydia).
 
-It exposes eight tools for inspecting and operating a `sydia-server` instance — health check, repository and package browsing, publishing local `.deb` files, deleting packages and rebuilding APT indexes — with **zero third-party runtime dependencies**: Python 3.11+ standard library only.
+It exposes thirteen tools for inspecting and operating a `sydia-server` instance — health check, repository and package browsing, publishing local `.deb` files, deleting packages, rebuilding APT indexes, managing paid store products and orders, and sending push notifications — with **zero third-party runtime dependencies**: Python 3.11+ standard library only.
 
 ---
 
 > **Official server:** <https://repo.sydia.dev> (site: <https://sydia.dev>) runs
-> `sydia-server` 0.1.0. Point `SYDIA_SERVER_URL` at `https://repo.sydia.dev` and
+> `sydia-server` 0.4.x. Point `SYDIA_SERVER_URL` at `https://repo.sydia.dev` and
 > provide your admin token to manage the official repository; the examples
 > below use it as the default URL.
 
@@ -35,6 +35,8 @@ It exposes eight tools for inspecting and operating a `sydia-server` instance �
                                                      │  PUT  .../packages  (raw .deb)│
                                                      │  DELETE .../packages/...     │
                                                      │  POST .../rebuild            │
+                                                     │  .../store/products|orders   │
+                                                     │  POST .../push/notifications │
                                                      └──────────────────────────────┘
 ```
 
@@ -171,8 +173,13 @@ Full reference with constraints and error codes: [`docs/TOOLS.md`](docs/TOOLS.md
 | `publish_package` | `repo`, `path` | `PUT /api/v1/repos/{repo}/packages` (raw `.deb`) | `{package: PackageSummary}` |
 | `delete_package` | `repo`, `name`, `version`, `architecture` | `DELETE /api/v1/repos/{repo}/packages/{name}/{version}/{architecture}` | `{deleted: {name, version, architecture}}` |
 | `rebuild_repository` | `repo` | `POST /api/v1/repos/{repo}/rebuild` | `{repo, packages, indexes: [...]}` |
+| `list_store_products` | `repo` | `GET /api/v1/repos/{repo}/store/products` | `{repo, products: [Product, ...]}` |
+| `set_product_price` | `repo`, `name`, `price_cents` | `PUT /api/v1/repos/{repo}/store/products/{name}` (`{"price_cents": N}`) | `{product: Product, indexes: [...]}` |
+| `remove_product_price` | `repo`, `name` | `DELETE /api/v1/repos/{repo}/store/products/{name}` | `{deleted: true, indexes: [...]}` |
+| `list_store_orders` | `repo` | `GET /api/v1/repos/{repo}/store/orders` | `{repo, orders: [Order, ...]}` |
+| `send_push_notification` | `repo`, `title`, `body`, `topic?`, `data?` | `POST /api/v1/repos/{repo}/push/notifications` | `{message: {seq, ...}}` |
 
-Every tool takes a single object argument; `additionalProperties` is `false` and the `inputSchema` is returned by `tools/list`. All path segments are percent-encoded (including `/`, `+`, spaces and non-ASCII) and query values are form-encoded.
+Every tool takes a single object argument; `additionalProperties` is `false` and the `inputSchema` is returned by `tools/list`. All path segments are percent-encoded (including `/`, `+`, spaces and non-ASCII) and query values are form-encoded. `set_product_price` requires an integer `price_cents` between 1 and 100000000; `send_push_notification` requires `title` (≤ 120 characters), `body` (≤ 1000 characters), an optional topic matching `*` or `[A-Za-z0-9][A-Za-z0-9._-]*` (≤ 128 characters), and an optional `data` JSON object of at most 4096 serialized bytes.
 
 `publish_package` details:
 
@@ -192,7 +199,7 @@ Initialize (client → server):
 ```
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"sydia-server-mcp","version":"0.1.0"}}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"sydia-server-mcp","version":"0.2.0"}}}
 ```
 
 List packages in the `stable` repo (client → server):
@@ -230,9 +237,9 @@ Protocol-level failure (for example an invalid `repo` value containing `/`):
 
 | Situation | Response |
 | --- | --- |
-| `initialize` | `protocolVersion` echoes the client's version if it is `2025-06-18`, `2025-03-26` or `2024-11-05`; anything else (or a missing value) yields `2024-11-05`. `capabilities: {"tools": {"listChanged": false}}`, `serverInfo: {"name": "sydia-server-mcp", "version": "0.1.0"}`. |
+| `initialize` | `protocolVersion` echoes the client's version if it is `2025-06-18`, `2025-03-26` or `2024-11-05`; anything else (or a missing value) yields `2024-11-05`. `capabilities: {"tools": {"listChanged": false}}`, `serverInfo: {"name": "sydia-server-mcp", "version": "0.2.0"}`. |
 | `ping` | `{}` |
-| `tools/list` | all eight tools with `name`, `description`, `inputSchema` |
+| `tools/list` | all thirteen tools with `name`, `description`, `inputSchema` |
 | `tools/call` | `{"content":[{"type":"text","text":"<JSON>"}],"structuredContent":{...}}` on success; `{"content":[{"type":"text","text":"<reason>"}],"isError":true}` on tool failure |
 | Notification (no `id`), including `notifications/initialized` | never answered |
 | Malformed JSON, invalid UTF-8, JSON with `NaN`/`Infinity`, or a line over 8 MiB | `-32700` with `id: null` |
@@ -251,7 +258,7 @@ Input lines are bounded at 8 MiB. An oversized line is discarded up to its newli
 * **Loopback-only plain HTTP.** `http://` works out of the box only for `localhost`, `127.0.0.1` and `::1`. Any other host must use `https://`, or the operator must opt in explicitly with `SYDIA_ALLOW_INSECURE_HTTP=1`. Userinfo (`user:pass@`) in the URL is always rejected.
 * **No redirects, no proxies.** The HTTP client uses `http.client` directly: 3xx responses are reported as errors and never followed, so a redirect cannot bounce the bearer token to another origin. Proxy environment variables are not consulted either.
 * **Local file allowlist.** `publish_package` can only read regular files whose real path is inside `SYDIA_MCP_ALLOWED_PATHS` (default: the server's startup working directory). Symlink escapes, `..` traversal and sibling-prefix confusion are rejected; directories and special files are refused; the containment check runs before existence.
-* **Size caps.** Uploads are capped by `SYDIA_MCP_MAX_UPLOAD_BYTES` (default 128 MiB), response bodies by 16 MiB, inbound JSON-RPC lines by 8 MiB, and strings in tool arguments by fixed maximum lengths.
+* **Size caps.** Uploads are capped by `SYDIA_MCP_MAX_UPLOAD_BYTES` (default 128 MiB), response bodies by 16 MiB, inbound JSON-RPC lines by 8 MiB, push notification `data` by 4096 serialized bytes, and strings in tool arguments by fixed maximum lengths.
 * **Response validation.** Successful API responses must be `application/json`; HTML error pages, captive portals and other content types are reported as errors and never parsed.
 * **No shell.** Nothing is passed to a shell or subprocess; URLs are built from validated, percent-encoded segments.
 

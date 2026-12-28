@@ -37,7 +37,7 @@ from .errors import (
     sanitize_text,
     status_phrase,
 )
-from .jsonutil import strict_json_loads
+from .jsonutil import strict_json_dumps, strict_json_loads
 
 __all__ = [
     "MAX_RESPONSE_BYTES",
@@ -293,6 +293,54 @@ class SydiaClient:
 
     def rebuild_repository(self, repo: str) -> Any:
         return self.request("POST", f"/api/v1/repos/{_encode_segment(repo)}/rebuild", body=b"")
+
+    def list_store_products(self, repo: str) -> Any:
+        return self.request(
+            "GET", f"/api/v1/repos/{_encode_segment(repo)}/store/products"
+        )
+
+    def set_product_price(self, repo: str, name: str, price_cents: int) -> Any:
+        body = strict_json_dumps({"price_cents": price_cents}).encode("utf-8")
+        return self.request(
+            "PUT",
+            f"/api/v1/repos/{_encode_segment(repo)}/store/products/{_encode_segment(name)}",
+            body=body,
+            extra_headers={"Content-Type": JSON_CONTENT_TYPE},
+        )
+
+    def remove_product_price(self, repo: str, name: str) -> Any:
+        return self.request(
+            "DELETE",
+            f"/api/v1/repos/{_encode_segment(repo)}/store/products/{_encode_segment(name)}",
+        )
+
+    def list_store_orders(self, repo: str) -> Any:
+        return self.request(
+            "GET", f"/api/v1/repos/{_encode_segment(repo)}/store/orders"
+        )
+
+    def send_push_notification(
+        self,
+        repo: str,
+        title: str,
+        body: str,
+        topic: str | None = None,
+        data: dict[str, Any] | None = None,
+    ) -> Any:
+        payload: dict[str, Any] = {}
+        if topic is not None:
+            payload["topic"] = topic
+        payload["title"] = title
+        payload["body"] = body
+        if data is not None:
+            payload["data"] = data
+        encoded = strict_json_dumps(payload).encode("utf-8")
+        return self.request(
+            "POST",
+            f"/api/v1/repos/{_encode_segment(repo)}/push/notifications",
+            body=encoded,
+            extra_headers={"Content-Type": JSON_CONTENT_TYPE},
+        )
 
     @staticmethod
     def _package_path(repo: str, name: str, version: str, architecture: str) -> str:

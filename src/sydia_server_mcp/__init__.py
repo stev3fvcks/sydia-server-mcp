@@ -10,7 +10,7 @@ from __future__ import annotations
 __all__ = ["SERVER_NAME", "__version__"]
 
 #: Version reported in ``initialize`` responses and in the HTTP User-Agent.
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 #: Name reported in ``initialize`` responses.
 SERVER_NAME = "sydia-server-mcp"

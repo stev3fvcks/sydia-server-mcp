@@ -31,12 +31,20 @@ from .validation import (
     CONTROL_FREE_OPTIONAL_PATTERN,
     CONTROL_FREE_PATTERN,
     MAX_SEGMENT_LENGTH,
+    PUSH_TEXT_PATTERN,
     SEGMENT_PATTERN,
+    TOPIC_PATTERN,
 )
 
 __all__ = [
     "MAX_PATH_LENGTH",
+    "MAX_PRICE_CENTS",
+    "MAX_PUSH_BODY_LENGTH",
+    "MAX_PUSH_DATA_BYTES",
+    "MAX_PUSH_TITLE_LENGTH",
+    "MAX_PUSH_TOPIC_LENGTH",
     "MAX_QUERY_LENGTH",
+    "MIN_PRICE_CENTS",
     "TOOLS",
     "TOOLS_BY_NAME",
     "Tool",
@@ -50,6 +58,14 @@ __all__ = [
 MAX_PATH_LENGTH = 4096
 #: Longest accepted ``list_packages`` search query (characters).
 MAX_QUERY_LENGTH = 512
+#: Valid inclusive ``price_cents`` range for ``set_product_price``.
+MIN_PRICE_CENTS = 1
+MAX_PRICE_CENTS = 100_000_000
+#: Maximum push notification field lengths and serialized data size.
+MAX_PUSH_TITLE_LENGTH = 120
+MAX_PUSH_BODY_LENGTH = 1000
+MAX_PUSH_TOPIC_LENGTH = 128
+MAX_PUSH_DATA_BYTES = 4096
 
 
 # ---------------------------------------------------------------- context
@@ -73,6 +89,7 @@ class Tool:
     input_schema: dict[str, Any]
     handler: Callable[[ToolContext, dict[str, Any]], dict[str, Any]]
     segment_fields: tuple[str, ...] = field(default_factory=tuple)
+    json_object_byte_limits: tuple[tuple[str, int], ...] = field(default_factory=tuple)
 
     def to_mcp(self) -> dict[str, Any]:
         """The ``tools/list`` entry for this tool."""
@@ -98,6 +115,53 @@ _REPO_SCHEMA = _segment_schema("Repository name as returned by list_repositories
 _NAME_SCHEMA = _segment_schema("Package name, e.g. 'com.example.tweak'.")
 _VERSION_SCHEMA = _segment_schema("Package version, e.g. '1.0.0'.")
 _ARCH_SCHEMA = _segment_schema("Package architecture, e.g. 'iphoneos-arm64'.")
+_PRICE_CENTS_SCHEMA = {
+    "type": "integer",
+    "minimum": MIN_PRICE_CENTS,
+    "maximum": MAX_PRICE_CENTS,
+    "description": (
+        "Price in minor currency units (for example cents); an integer from "
+        f"{MIN_PRICE_CENTS} to {MAX_PRICE_CENTS} inclusive."
+    ),
+}
+_PUSH_TITLE_SCHEMA = {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": MAX_PUSH_TITLE_LENGTH,
+    "pattern": PUSH_TEXT_PATTERN,
+    "description": (
+        f"Notification title, 1-{MAX_PUSH_TITLE_LENGTH} characters, no control "
+        "characters other than newline or tab."
+    ),
+}
+_PUSH_BODY_SCHEMA = {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": MAX_PUSH_BODY_LENGTH,
+    "pattern": PUSH_TEXT_PATTERN,
+    "description": (
+        f"Notification body, 1-{MAX_PUSH_BODY_LENGTH} characters, no control "
+        "characters other than newline or tab."
+    ),
+}
+_PUSH_TOPIC_SCHEMA = {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": MAX_PUSH_TOPIC_LENGTH,
+    "pattern": TOPIC_PATTERN,
+    "description": (
+        "Optional push topic: '*' for a broadcast, or an ASCII letter or digit "
+        "followed by ASCII letters, digits, '.', '_' or '-' (at most "
+        f"{MAX_PUSH_TOPIC_LENGTH} characters). Omit for a broadcast."
+    ),
+}
+_PUSH_DATA_SCHEMA = {
+    "type": "object",
+    "description": (
+        "Optional JSON object attached to the notification; at most "
+        f"{MAX_PUSH_DATA_BYTES} bytes when serialized as compact UTF-8 JSON."
+    ),
+}
 
 
 def _schema(properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
@@ -297,6 +361,54 @@ def _rebuild_repository(ctx: ToolContext, arguments: dict[str, Any]) -> dict[str
     return ctx.client().rebuild_repository(arguments["repo"])
 
 
+def _list_store_products(ctx: ToolContext, arguments: dict[str, Any]) -> dict[str, Any]:
+    _require_url(ctx.config)
+    _require_limits(ctx.config)
+    _require_token(ctx.config)
+    return ctx.client().list_store_products(arguments["repo"])
+
+
+def _set_product_price(ctx: ToolContext, arguments: dict[str, Any]) -> dict[str, Any]:
+    _require_url(ctx.config)
+    _require_limits(ctx.config)
+    _require_token(ctx.config)
+    return ctx.client().set_product_price(
+        arguments["repo"],
+        arguments["name"],
+        arguments["price_cents"],
+    )
+
+
+def _remove_product_price(ctx: ToolContext, arguments: dict[str, Any]) -> dict[str, Any]:
+    _require_url(ctx.config)
+    _require_limits(ctx.config)
+    _require_token(ctx.config)
+    return ctx.client().remove_product_price(
+        arguments["repo"],
+        arguments["name"],
+    )
+
+
+def _list_store_orders(ctx: ToolContext, arguments: dict[str, Any]) -> dict[str, Any]:
+    _require_url(ctx.config)
+    _require_limits(ctx.config)
+    _require_token(ctx.config)
+    return ctx.client().list_store_orders(arguments["repo"])
+
+
+def _send_push_notification(ctx: ToolContext, arguments: dict[str, Any]) -> dict[str, Any]:
+    _require_url(ctx.config)
+    _require_limits(ctx.config)
+    _require_token(ctx.config)
+    return ctx.client().send_push_notification(
+        arguments["repo"],
+        arguments["title"],
+        arguments["body"],
+        topic=arguments.get("topic"),
+        data=arguments.get("data"),
+    )
+
+
 # ---------------------------------------------------------------- catalogue
 TOOLS: tuple[Tool, ...] = (
     Tool(
@@ -433,6 +545,89 @@ TOOLS: tuple[Tool, ...] = (
         input_schema=_schema({"repo": _REPO_SCHEMA}),
         handler=_rebuild_repository,
         segment_fields=("repo",),
+    ),
+    Tool(
+        name="list_store_products",
+        description=(
+            "List the paid products configured for one repository's store (GET "
+            "/api/v1/repos/{repo}/store/products). Each product includes repo, "
+            "name, price_cents, currency and timestamps. Requires commerce to "
+            "be enabled on sydia-server."
+        ),
+        input_schema=_schema({"repo": _REPO_SCHEMA}),
+        handler=_list_store_products,
+        segment_fields=("repo",),
+    ),
+    Tool(
+        name="set_product_price",
+        description=(
+            "Mark a package as paid or update its price in a repository's store "
+            "(PUT /api/v1/repos/{repo}/store/products/{name}) with JSON body "
+            "{\"price_cents\": <integer>}. price_cents must be an integer from 1 "
+            "to 100000000 inclusive. sydia-server stores the price, removes the "
+            "package from the public repository and rebuilds the APT indexes; "
+            "returns {product, indexes}."
+        ),
+        input_schema=_schema(
+            {
+                "repo": _REPO_SCHEMA,
+                "name": _NAME_SCHEMA,
+                "price_cents": _PRICE_CENTS_SCHEMA,
+            }
+        ),
+        handler=_set_product_price,
+        segment_fields=("repo", "name"),
+    ),
+    Tool(
+        name="remove_product_price",
+        description=(
+            "Remove a package's price from a repository's store (DELETE "
+            "/api/v1/repos/{repo}/store/products/{name}) and rebuild the APT "
+            "indexes so the package returns to the public repository. Returns "
+            "{deleted: true, indexes}."
+        ),
+        input_schema=_schema({"repo": _REPO_SCHEMA, "name": _NAME_SCHEMA}),
+        handler=_remove_product_price,
+        segment_fields=("repo", "name"),
+    ),
+    Tool(
+        name="list_store_orders",
+        description=(
+            "List all customer orders for one repository's store (GET "
+            "/api/v1/repos/{repo}/store/orders). Each order includes id, "
+            "account_id, repo, product, amount_cents, currency, status, "
+            "created_at, paid_at, provider_txn_id and simulated. Requires "
+            "commerce to be enabled on sydia-server."
+        ),
+        input_schema=_schema({"repo": _REPO_SCHEMA}),
+        handler=_list_store_orders,
+        segment_fields=("repo",),
+    ),
+    Tool(
+        name="send_push_notification",
+        description=(
+            "Queue a push notification for a repository (POST "
+            "/api/v1/repos/{repo}/push/notifications) and return 201 "
+            "{message: {seq, ...}}. title is 1-120 characters and body is "
+            "1-1000 characters. The optional topic is '*' (broadcast) or an "
+            "ASCII letter/digit followed by ASCII letters, digits, '.', '_' or "
+            "'-' (at most 128 characters); omit it for a broadcast. The "
+            "optional data value must be a JSON object of at most 4096 bytes "
+            "when serialized."
+        ),
+        input_schema=_schema(
+            {
+                "repo": _REPO_SCHEMA,
+                "title": _PUSH_TITLE_SCHEMA,
+                "body": _PUSH_BODY_SCHEMA,
+                "topic": _PUSH_TOPIC_SCHEMA,
+                "data": _PUSH_DATA_SCHEMA,
+            },
+            required=["repo", "title", "body"],
+        ),
+        handler=_send_push_notification,
+        segment_fields=("repo",),
+        json_object_byte_limits=(("data", MAX_PUSH_DATA_BYTES),),
     ),
 )
 

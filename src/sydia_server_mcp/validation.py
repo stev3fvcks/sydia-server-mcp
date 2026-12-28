@@ -6,18 +6,21 @@ implemented, explicitly and without third-party dependencies:
 * ``type``: ``object``, ``string``, ``integer``, ``boolean``
 * ``properties``, ``required``, ``additionalProperties: false``
 * ``minLength`` / ``maxLength`` (counted in Unicode code points)
-* ``pattern`` (anchored regular expressions)
+* ``minimum`` / ``maximum`` for integers
+* ``pattern`` (anchored regular expressions that must match the whole value)
 
 On top of the generic checks, strings must be valid UTF-8 (no unpaired
 surrogates), and the tool layer adds stricter rules for path segments:
 non-blank, trimmed, at most 256 characters, and never ``.`` or ``..`` -- on
 top of the schema pattern that already forbids ``/``, ``\\``, NUL and other
-control characters. These checks are defence in depth; the HTTP client still
+control characters. Tools may also cap the serialized size of JSON object
+arguments. These checks are defence in depth; the HTTP client still
 percent-encodes every segment.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from typing import TYPE_CHECKING, Any
 
@@ -28,7 +31,9 @@ __all__ = [
     "CONTROL_FREE_OPTIONAL_PATTERN",
     "CONTROL_FREE_PATTERN",
     "MAX_SEGMENT_LENGTH",
+    "PUSH_TEXT_PATTERN",
     "SEGMENT_PATTERN",
+    "TOPIC_PATTERN",
     "ValidationError",
     "segment_problem",
     "validate_arguments",
@@ -47,10 +52,21 @@ CONTROL_FREE_OPTIONAL_PATTERN = "^[^\x00-\x1f\x7f]*$"
 #: Regex for URL path segments: no ``/``, no ``\``, no control characters.
 SEGMENT_PATTERN = "^[^/\\\\\x00-\x1f\x7f]+$"
 
+#: Push text: no control characters other than newline (``U+000A``) or tab (``U+0009``).
+PUSH_TEXT_PATTERN = "^[^\x00-\x08\x0b-\x1f\x7f-\x9f]*$"
+
+#: Push topic: ``*`` or an ASCII letter/digit followed by ``[A-Za-z0-9._-]``.
+TOPIC_PATTERN = "^(?:\\*|[A-Za-z0-9][A-Za-z0-9._-]*)$"
+
 _PATTERN_HINTS = {
     SEGMENT_PATTERN: "must not contain '/', '\\', NUL or control characters",
     CONTROL_FREE_PATTERN: "must not contain NUL or control characters",
     CONTROL_FREE_OPTIONAL_PATTERN: "must not contain NUL or control characters",
+    PUSH_TEXT_PATTERN: "must not contain control characters other than newline or tab",
+    TOPIC_PATTERN: (
+        "must be '*' or start with an ASCII letter or digit followed only by "
+        "ASCII letters, digits, '.', '_' or '-'"
+    ),
 }
 
 
@@ -92,7 +108,7 @@ def _validate(schema: dict[str, Any], value: Any, path: str) -> None:
         if max_length is not None and len(value) > max_length:
             raise ValidationError(f"{path}: must be at most {max_length} characters")
         pattern = schema.get("pattern")
-        if pattern is not None and re.search(pattern, value) is None:
+        if pattern is not None and re.fullmatch(pattern, value) is None:
             hint = _PATTERN_HINTS.get(pattern, "does not match the allowed pattern")
             raise ValidationError(f"{path}: {hint}")
         return
@@ -100,6 +116,12 @@ def _validate(schema: dict[str, Any], value: Any, path: str) -> None:
     if expected == "integer":
         if isinstance(value, bool) or not isinstance(value, int):
             raise ValidationError(f"{path}: expected an integer")
+        minimum = schema.get("minimum")
+        if minimum is not None and value < minimum:
+            raise ValidationError(f"{path}: must be at least {minimum}")
+        maximum = schema.get("maximum")
+        if maximum is not None and value > maximum:
+            raise ValidationError(f"{path}: must be at most {maximum}")
         return
 
     if expected == "boolean":
@@ -131,6 +153,20 @@ def segment_problem(value: str) -> str | None:
     return None
 
 
+def _json_object_byte_size(value: Any, path: str) -> int:
+    """Return the compact UTF-8 JSON byte length of ``value``."""
+    try:
+        text = json.dumps(
+            value,
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        )
+        return len(text.encode("utf-8"))
+    except (TypeError, ValueError, RecursionError):
+        raise ValidationError(f"{path}: must be a JSON object") from None
+
+
 def validate_arguments(tool: "Tool", arguments: Any) -> None:
     """Validate tool-call arguments against ``tool``'s schema and extra rules.
 
@@ -145,3 +181,11 @@ def validate_arguments(tool: "Tool", arguments: Any) -> None:
             problem = segment_problem(arguments[field])
             if problem is not None:
                 raise ValidationError(f"arguments.{field}: {problem}")
+    for field, max_bytes in tool.json_object_byte_limits:
+        if field in arguments:
+            size = _json_object_byte_size(arguments[field], f"arguments.{field}")
+            if size > max_bytes:
+                raise ValidationError(
+                    f"arguments.{field}: must be at most {max_bytes} bytes "
+                    "when serialized as JSON"
+                )

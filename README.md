@@ -1,12 +1,18 @@
 # sydia-server-mcp
 
-*Making the jailbreak community AI and modern open-source software development ready.*
+*Making the jailbreak community ready for AI and modern open-source software development.*
 
 `sydia-server-mcp` is the [Model Context Protocol](https://modelcontextprotocol.io) (MCP) stdio server for the **Sydia** umbrella project. Sydia aims to make APT repository hosting for Cydia-style iOS packages simple, scriptable and agent-friendly: [sydia-server](https://github.com/stev3fvcks/sydia-server) is the Rust repository server, and this package is the bridge that lets AI agents talk to it from any MCP client. See the umbrella repository at [stev3fvcks/Sydia](https://github.com/stev3fvcks/Sydia).
 
 It exposes eight tools for inspecting and operating a `sydia-server` instance — health check, repository and package browsing, publishing local `.deb` files, deleting packages and rebuilding APT indexes — with **zero third-party runtime dependencies**: Python 3.11+ standard library only.
 
 ---
+
+> **Official server:** <https://repo.sydia.dev> (site: <https://sydia.dev>) runs
+> `sydia-server` 0.1.0. Point `SYDIA_SERVER_URL` at `https://repo.sydia.dev` and
+> provide your admin token to manage the official repository; the examples
+> below use it as the default URL.
+
 
 ## How it works
 
@@ -73,7 +79,7 @@ All configuration comes from environment variables.
 
 | Variable | Required | Default | Meaning |
 | --- | --- | --- | --- |
-| `SYDIA_SERVER_URL` | yes (not for startup / `tools/list`) | — | Base URL of `sydia-server`, e.g. `https://repo.example.com` or `http://127.0.0.1:8787`. A path prefix is allowed (`https://example.com/sydia`); a trailing `/` is stripped. Must be `http`/`https` with **no** userinfo, query string or fragment. Plain `http` is accepted **only** for loopback hosts (`localhost`, `127.0.0.1`, `::1`). |
+| `SYDIA_SERVER_URL` | yes (not for startup / `tools/list`) | — | Base URL of `sydia-server`, e.g. `https://repo.sydia.dev` or `http://127.0.0.1:8787`. A path prefix is allowed (`https://example.com/sydia`); a trailing `/` is stripped. Must be `http`/`https` with **no** userinfo, query string or fragment. Plain `http` is accepted **only** for loopback hosts (`localhost`, `127.0.0.1`, `::1`). |
 | `SYDIA_ADMIN_TOKEN` | yes for every tool except `get_server_health` | — | Bearer token sent as `Authorization: Bearer <token>` to `SYDIA_SERVER_URL` only. Never logged, never echoed in errors, never sent to `/healthz` or to redirect targets. |
 | `SYDIA_MCP_ALLOWED_PATHS` | no | current working directory at startup | Colon-separated list of **absolute** directories under which `publish_package` may read `.deb` files. Each entry is resolved with `os.path.realpath`. Empty entries and relative paths are rejected. |
 | `SYDIA_MCP_MAX_UPLOAD_BYTES` | no | `134217728` (128 MiB) | Maximum size of a `.deb` accepted by `publish_package`. Must be a positive integer. |
@@ -101,7 +107,7 @@ Add to `opencode.json` (global or project):
       "type": "local",
       "command": ["sydia-server-mcp"],
       "environment": {
-        "SYDIA_SERVER_URL": "https://repo.example.com",
+        "SYDIA_SERVER_URL": "https://repo.sydia.dev",
         "SYDIA_ADMIN_TOKEN": "{env:SYDIA_ADMIN_TOKEN}",
         "SYDIA_MCP_ALLOWED_PATHS": "/Users/you/debs:/tmp/sydia-builds"
       }
@@ -137,7 +143,7 @@ opencode expands `{env:SYDIA_ADMIN_TOKEN}` from its own environment, so the secr
       "command": "sydia-server-mcp",
       "args": [],
       "env": {
-        "SYDIA_SERVER_URL": "https://repo.example.com",
+        "SYDIA_SERVER_URL": "https://repo.sydia.dev",
         "SYDIA_ADMIN_TOKEN": "replace-with-your-admin-token",
         "SYDIA_MCP_ALLOWED_PATHS": "/Users/you/debs",
         "SYDIA_MCP_MAX_UPLOAD_BYTES": "134217728"

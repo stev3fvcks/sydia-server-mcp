@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sydia-server-mcp"
+version = "0.1.0"
+description = "Model Context Protocol (MCP) stdio server for operating a sydia-server APT repository"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "GPL-3.0-or-later" }
+authors = [{ name = "stev3fvcks", email = "128114274+stev3fvcks@users.noreply.github.com" }]
+keywords = ["mcp", "model-context-protocol", "sydia", "cydia", "apt", "deb", "jailbreak"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: System :: Systems Administration",
+    "Topic :: System :: Archiving :: Packaging",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/stev3fvcks/sydia-server-mcp"
+Repository = "https://github.com/stev3fvcks/sydia-server-mcp"
+"Upstream server" = "https://github.com/stev3fvcks/sydia-server"
+"Umbrella project" = "https://github.com/stev3fvcks/Sydia"
+
+[project.scripts]
+sydia-server-mcp = "sydia_server_mcp.__main__:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["sydia_server_mcp*"]
